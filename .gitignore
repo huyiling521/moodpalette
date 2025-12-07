@@ -1,0 +1,102 @@
+# ======================
+# OS / Editor Files
+# ======================
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+*.iml
+.docx
+*.pth
+
+# ======================
+# Terraform Files
+# ======================
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local test plans
+terraform.tfplan
+plan.out
+
+# ======================
+# AWS Credentials / Keys
+# ======================
+*.pem
+*.key
+*.crt
+*.p12
+.aws/
+credentials
+.env
+.env.*
+
+# ======================
+# Docker / Build Artifacts
+# ======================
+# Build cache and local images
+**/docker-compose.override.yml
+# **/docker-compose.yml
+.docker/
+docker-compose.override.yml
+.dockerignore
+**/Dockerfile.*~
+**/Dockerfile.local
+
+# Local build outputs
+*.tar
+*.zip
+*.gz
+**/build/
+**/dist/
+**/out/
+**/bin/
+
+# ======================
+# Go Binaries (if using Go backend)
+# ======================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.log
+
+# Go vendor & cache
+vendor/
+go.sum
+go.work
+go.work.sum
+
+# ======================
+# Python Virtualenv (if using tools)
+# ======================
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+*.log
+
+# ======================
+# Temporary files
+# ======================
+*.tmp
+*.bak
+*.old
+*.log
+*~
