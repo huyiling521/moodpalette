@@ -4,14 +4,14 @@ import torch.nn as nn
 import numpy as np
 from transformers import CLIPProcessor, CLIPModel
 import os
+import re
 
 # ================= 1. 配置与路径 =================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-# 确保这里加载的是 Ultimate 版的模型
-MODEL_PATH = os.path.join(CURRENT_DIR, 'train', 'mood_palette_ultimate.pth')
+MODEL_PATH = os.path.join(CURRENT_DIR, 'train', 'mood_palette.pth')
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 
-st.set_page_config(page_title="MoodPalette AI", layout="centered", page_icon="🎨")
+st.set_page_config(page_title="MoodPalette Ultimate", layout="centered", page_icon="🎨")
 
 # ================= 2. 模型定义 (Ultimate Version) =================
 class CVAE_Ultimate(nn.Module):
@@ -42,7 +42,6 @@ class CVAE_Ultimate(nn.Module):
         return text_features / text_features.norm(dim=-1, keepdim=True)
 
     def inference(self, text_inputs, condition, noise_level=1.0):
-        # condition shape: [1, 15] (包含了 -1 的部分)
         text_emb = self.encode_text(text_inputs['input_ids'], text_inputs['attention_mask'])
         z = torch.randn(1, self.latent_dim).to(DEVICE) * noise_level
         dec_input = torch.cat([z, condition, text_emb], dim=1)
@@ -52,7 +51,7 @@ class CVAE_Ultimate(nn.Module):
 @st.cache_resource
 def load_models():
     processor = CLIPProcessor.from_pretrained("openai/clip-vit-base-patch32")
-    model = CVAE_Ultimate(latent_dim=32).to(DEVICE) # 注意 latent_dim 要和 train 一致
+    model = CVAE_Ultimate(latent_dim=32).to(DEVICE)
     if os.path.exists(MODEL_PATH):
         try:
             model.load_state_dict(torch.load(MODEL_PATH, map_location=DEVICE))
@@ -81,7 +80,28 @@ def tensor_to_hex(tensor_output):
         hex_codes.append('#{:02x}{:02x}{:02x}'.format(*rgb))
     return hex_codes
 
-# ================= 5. 前端界面 =================
+def validate_hex(hex_str):
+    """简单的 Hex 校验，防止用户乱输入导致崩坏"""
+    match = re.search(r'^#(?:[0-9a-fA-F]{3}){1,2}$', hex_str)
+    return bool(match)
+
+# ================= 5. 双向同步回调函数 =================
+# 这两个函数负责在 session_state 里搬运数据
+def update_text_from_picker(idx):
+    # 当取色器变了，把取色器的值赋给文本框
+    picker_key = f"picker_{idx}"
+    text_key = f"hex_{idx}"
+    st.session_state[text_key] = st.session_state[picker_key]
+
+def update_picker_from_text(idx):
+    # 当文本框变了，先检查格式，对才赋给取色器
+    picker_key = f"picker_{idx}"
+    text_key = f"hex_{idx}"
+    new_hex = st.session_state[text_key]
+    if validate_hex(new_hex):
+        st.session_state[picker_key] = new_hex
+
+# ================= 6. 前端界面 =================
 st.title("🎨 MoodPalette Ultimate")
 st.markdown("Customize your palette with **Fixed Colors** + **Vibe Description**.")
 
@@ -94,20 +114,39 @@ with st.sidebar:
     
     manual_anchors = []
     
-    # 2. 动态生成对应数量的取色器
+    # 2. 动态生成对应数量的取色器 (带双向同步)
     if num_anchors > 0:
         st.caption("Define your fixed colors:")
         for i in range(num_anchors):
+            # 确保 session_state 初始化
+            if f"picker_{i}" not in st.session_state:
+                st.session_state[f"picker_{i}"] = "#FF0000"
+            if f"hex_{i}" not in st.session_state:
+                st.session_state[f"hex_{i}"] = "#FF0000"
+
             col1, col2 = st.columns([1, 3])
-            with col1:
-                # 取色器
-                picked_color = st.color_picker(f"Color {i+1}", "#FF0000", key=f"picker_{i}", label_visibility="collapsed")
-            with col2:
-                # Hex 输入框 (支持手动输入精确 Hex)
-                hex_input = st.text_input(f"Hex {i+1}", picked_color, key=f"hex_{i}", label_visibility="collapsed")
             
-            # 优先使用 Hex 输入框的值 (如果用户手动改了 Hex)
-            manual_anchors.append(hex_input)
+            with col1:
+                # 取色器: 绑定 on_change 事件
+                st.color_picker(
+                    f"Color {i+1}", 
+                    key=f"picker_{i}", 
+                    label_visibility="collapsed",
+                    on_change=update_text_from_picker, # 变动时触发
+                    args=(i,)
+                )
+            with col2:
+                # 文本框: 绑定 on_change 事件
+                st.text_input(
+                    f"Hex {i+1}", 
+                    key=f"hex_{i}", 
+                    label_visibility="collapsed",
+                    on_change=update_picker_from_text, # 变动时触发
+                    args=(i,)
+                )
+            
+            # 最终我们取 Picker 的值作为准（因为它肯定是合法的 Hex）
+            manual_anchors.append(st.session_state[f"picker_{i}"])
             
     st.divider()
     diversity = st.slider("Creativity (Noise)", 0.1, 2.0, 1.0)
@@ -124,18 +163,14 @@ if st.button("✨ Generate Palette", type="primary"):
 
     with st.spinner("AI is completing the palette..."):
         # 1. 构建 Condition Tensor (Inpainting Mask)
-        # 初始化一个全是 -1 的 Tensor [1, 15]
         condition_tensor = torch.full((1, 15), -1.0).to(DEVICE)
         
-        # 把用户选的颜色填进去
-        # 逻辑：用户选了 k 个，我们填入前 k 个位置
         valid_anchors = []
         for i, hex_code in enumerate(manual_anchors):
             try:
-                rgb = hex_to_rgb_val(hex_code) # [r, g, b]
-                # 填入 Tensor 的对应位置
+                rgb = hex_to_rgb_val(hex_code)
                 condition_tensor[0, i*3 : i*3+3] = torch.tensor(rgb).to(DEVICE)
-                valid_anchors.append(hex_code) # 记录下来用于后处理
+                valid_anchors.append(hex_code)
             except:
                 st.error(f"Invalid Hex Code: {hex_code}")
                 st.stop()
@@ -150,14 +185,12 @@ if st.button("✨ Generate Palette", type="primary"):
         palette = tensor_to_hex(output_tensor)
         
         # 5. 后处理 (Hard Constraint)
-        # 既然是填空题，前 N 个位置必须就是用户填的那个颜色，不能有误差
         for i in range(len(valid_anchors)):
             palette[i] = valid_anchors[i]
 
         # 6. 显示结果
         st.markdown("### Result")
         
-        # 显示当前模式
         if len(valid_anchors) > 0:
             st.info(f"Fixed {len(valid_anchors)} colors + AI generated the rest based on '{user_text}'")
         else:
@@ -166,7 +199,6 @@ if st.button("✨ Generate Palette", type="primary"):
         cols = st.columns(5)
         for i, color in enumerate(palette):
             with cols[i]:
-                # 标记哪些是用户固定的，哪些是生成的
                 label = "🔒 Fixed" if i < len(valid_anchors) else "✨ AI"
                 st.markdown(f'<div style="background-color:{color};height:100px;border-radius:10px;margin-bottom:5px;"></div>', unsafe_allow_html=True)
                 st.caption(f"{label}\n`{color}`")

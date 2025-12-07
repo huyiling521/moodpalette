@@ -15,7 +15,7 @@ DATA_PATH = os.path.join(CURRENT_DIR, '..', 'data', 'palettes_ready_all.json')
 
 CONFIG = {
     "DATA_FILE": DATA_PATH,
-    "MODEL_SAVE_PATH": os.path.join(CURRENT_DIR, "mood_palette_ultimate.pth"), # 终极版
+    "MODEL_SAVE_PATH": os.path.join(CURRENT_DIR, "mood_palette.pth"), # 终极版
     "BATCH_SIZE": 64,
     "LEARNING_RATE": 1e-3,
     "EPOCHS": 80,           # 任务变难了，多练几轮
