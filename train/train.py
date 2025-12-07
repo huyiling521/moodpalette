@@ -9,23 +9,23 @@ import numpy as np
 from tqdm import tqdm
 import os
 
-# ================= 配置 =================
+# ================= Configuration =================
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(CURRENT_DIR, '..', 'data', 'palettes_ready_all.json')
 
 CONFIG = {
     "DATA_FILE": DATA_PATH,
-    "MODEL_SAVE_PATH": os.path.join(CURRENT_DIR, "mood_palette.pth"), # 终极版
+    "MODEL_SAVE_PATH": os.path.join(CURRENT_DIR, "mood_palette.pth"), # Final version
     "BATCH_SIZE": 64,
     "LEARNING_RATE": 1e-3,
-    "EPOCHS": 80,           # 任务变难了，多练几轮
-    "LATENT_DIM": 32        # 潜在空间稍微大一点
+    "EPOCHS": 80,           # Harder task, more epochs
+    "LATENT_DIM": 32        # Larger latent space
 }
 
 DEVICE = "mps" if torch.backends.mps.is_available() else "cpu"
 print(f"🔥 Training Ultimate Model on: {DEVICE}")
 
-# ================= Dataset (随机遮挡逻辑) =================
+# ================= Dataset (Random Masking Logic) =================
 def hex_to_rgb(hex_list):
     rgb_values = []
     for h in hex_list:
@@ -48,45 +48,45 @@ class InpaintingDataset(Dataset):
         target_colors = hex_to_rgb(item['colors']) # [15]
         text = item['final_text']
         
-        # === 终极 Masking 策略 ===
-        # 我们有 5 个颜色位置。我们随机保留 k 个位置是已知的，剩下涂黑。
-        # k 的范围是 0 到 4 (如果保留5个就不用预测了，没意义)
+        # === Ultimate Masking Strategy ===
+        # We have 5 color positions. Randomly keep k positions known, mask the rest.
+        # k ranges from 0 to 4 (if 5 are kept, no prediction needed)
         
-        # 将 15维 变成 [5, 3] 方便操作
+        # Reshape 15D to [5, 3]
         reshaped_colors = target_colors.view(5, 3).clone()
         
-        # 随机决定保留几个颜色？
-        # 20% 概率: 保留 0 个 (纯文生图)
-        # 20% 概率: 保留 1 个
-        # 20% 概率: 保留 2 个
-        # 20% 概率: 保留 3 个 (你的需求！)
-        # 20% 概率: 保留 4 个
+        # Randomly decide how many colors to keep
+        # 20% prob: Keep 0 (Text-to-Image)
+        # 20% prob: Keep 1
+        # 20% prob: Keep 2
+        # 20% prob: Keep 3 (Your requirement!)
+        # 20% prob: Keep 4
         num_visible = random.randint(0, 4)
         
-        # 随机选哪几个位置是可见的
+        # Randomly select visible positions
         visible_indices = random.sample(range(5), num_visible)
         
-        # 构建 Input Anchors (初始全为 -1)
+        # Build Input Anchors (initially -1)
         input_anchors = torch.full((5, 3), -1.0)
         
-        # 填入可见颜色
+        # Fill in visible colors
         for i in visible_indices:
             input_anchors[i] = reshaped_colors[i]
             
-        # 展平回 15 维
+        # Flatten back to 15D
         input_anchors = input_anchors.view(15)
         
-        # 处理文本
+        # Process text
         text_inputs = self.processor(text=text, return_tensors="pt", padding="max_length", max_length=77, truncation=True)
         
         return {
-            "target": target_colors,  # 真值 [15]
-            "condition": input_anchors, # 包含 Mask 的输入 [15]
+            "target": target_colors,  # Ground truth [15]
+            "condition": input_anchors, # Masked input [15]
             "input_ids": text_inputs["input_ids"].squeeze(0),
             "attention_mask": text_inputs["attention_mask"].squeeze(0)
         }
 
-# ================= 模型架构 (CVAE) =================
+# ================= Model Architecture (CVAE) =================
 class CVAE_Ultimate(nn.Module):
     def __init__(self, latent_dim=32):
         super(CVAE_Ultimate, self).__init__()
@@ -95,10 +95,10 @@ class CVAE_Ultimate(nn.Module):
             
         self.text_dim = 512
         self.color_dim = 15
-        self.condition_dim = 15  # 输入也是 15 (包含 -1)
+        self.condition_dim = 15  # Input is also 15 (including -1)
         self.latent_dim = latent_dim
         
-        # Encoder: 看着完整的答案 + 题目 + 文字 -> 学习特征
+        # Encoder: Answer + Condition + Text -> Features
         self.encoder_fc = nn.Sequential(
             nn.Linear(self.color_dim + self.condition_dim + self.text_dim, 512),
             nn.ReLU(), nn.Linear(512, 256), nn.ReLU()
@@ -106,7 +106,7 @@ class CVAE_Ultimate(nn.Module):
         self.fc_mu = nn.Linear(256, latent_dim)
         self.fc_logvar = nn.Linear(256, latent_dim)
         
-        # Decoder: 看着 题目(Condition) + 文字 + 噪音 -> 恢复答案
+        # Decoder: Condition + Text + Noise -> Recover Answer
         self.decoder_fc = nn.Sequential(
             nn.Linear(latent_dim + self.condition_dim + self.text_dim, 512),
             nn.ReLU(), nn.Linear(512, 512), nn.ReLU(),
@@ -145,7 +145,7 @@ def loss_function(recon_x, x, mu, logvar):
     KLD = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp())
     return MSE + 0.05 * KLD
 
-# ================= 训练循环 =================
+# ================= Training Loop =================
 def train():
     dataset = InpaintingDataset(CONFIG["DATA_FILE"])
     dataloader = DataLoader(dataset, batch_size=CONFIG["BATCH_SIZE"], shuffle=True)
